@@ -51,6 +51,47 @@ Item {
   })
   property var layoutConfig: fallbackBarConfig.layout
   property string centerAnchor: ""
+
+  // Display cutouts (a camera notch) as Omarchy's platform package describes
+  // them. The file gives only the cutout's height, not its width, so a top bar
+  // on such a screen keeps its center island clear of the middle
+  // notchClearRatio of the screen width, starting it right of the notch and
+  // letting it grow only rightward.
+  readonly property real notchClearRatio: 0.13
+  property var displayCutouts: []
+  FileView {
+    path: "/usr/share/omarchy-platform/display-cutouts.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.displayCutouts = root.parseCutouts(text())
+    onLoadFailed: root.displayCutouts = []
+    onFileChanged: reload()
+  }
+
+  function parseCutouts(text) {
+    try {
+      var parsed = JSON.parse(String(text || ""))
+      return parsed && Array.isArray(parsed.panels) ? parsed.panels : []
+    } catch (e) {
+      return []
+    }
+  }
+
+  // Half the width a top bar on this screen keeps clear around its middle, or 0.
+  function notchHalfClearFor(screen) {
+    if (root.position !== "top" || !screen) return 0
+    var scale = screen.devicePixelRatio > 0 ? screen.devicePixelRatio : 1
+    var width = Math.round(screen.width * scale)
+    var height = Math.round(screen.height * scale)
+    var name = String(screen.name || "")
+    for (var i = 0; i < root.displayCutouts.length; i++) {
+      var panel = root.displayCutouts[i] || {}
+      if (!panel.connector || name.indexOf(panel.connector) !== 0) continue
+      if (Math.abs(width - Number(panel.width)) <= 4 && Math.abs(height - Number(panel.height)) <= 4)
+        return Math.ceil(screen.width * root.notchClearRatio / 2)
+    }
+    return 0
+  }
   property bool requestedTransparent: false
   property bool useTransparentForeground: false
   property bool transparent: false
@@ -1291,6 +1332,8 @@ Item {
   component BarPanel: PanelWindow {
     id: barWindow
 
+    readonly property real notchHalfClear: root.notchHalfClearFor(screen)
+
     // Hiding parks the bar just past its screen edge instead of unmapping it.
     // Unmapping frees the layer surface and the whole scene graph, so every
     // reveal has to rebuild them — new surface, re-shaped glyphs, re-uploaded
@@ -1414,7 +1457,10 @@ Item {
 
           // The left and right sides draw a pill per island themselves; the
           // center draws one pill (CenterModules knows how it's arranged).
-          CenterModules { anchors.fill: parent }
+          CenterModules {
+            anchors.fill: parent
+            notchHalfClear: barWindow.notchHalfClear
+          }
 
           LeftModules {
             id: leftModules
@@ -1611,6 +1657,10 @@ Item {
     id: centerRoot
 
     property var entries: root.withoutBreaks(root.layoutEntries("center"))
+    // Above 0, a notch covers the middle: the island starts this far right of
+    // the middle, plus its padding, and grows rightward.
+    property real notchHalfClear: 0
+    readonly property real notchStart: width / 2 + notchHalfClear + root.islandPad
     readonly property bool hasAnchor: root.entryIndex(entries, root.centerAnchor) !== -1
     readonly property var anchorEntry: root.findCenterAnchorEntry()
 
@@ -1655,7 +1705,12 @@ Item {
           visible: !centerRoot.hasAnchor
           entries: centerRoot.entries
           region: "center"
-          anchors.centerIn: parent
+          anchors.verticalCenter: parent.verticalCenter
+          // One x binding, never a conditional anchor: an anchor that lets go
+          // leaves x unbound, stuck where the anchor last put it.
+          x: centerRoot.notchHalfClear > 0
+            ? centerRoot.notchStart
+            : Math.round((parent.width - width) / 2)
         }
 
         ModuleList {
@@ -1672,7 +1727,10 @@ Item {
           visible: centerRoot.hasAnchor
           entry: centerRoot.anchorEntry
           region: "center"
-          anchors.centerIn: parent
+          anchors.verticalCenter: parent.verticalCenter
+          x: centerRoot.notchHalfClear > 0
+            ? centerRoot.notchStart + (centerBefore.visible ? centerBefore.width : 0)
+            : Math.round((parent.width - width) / 2)
         }
 
         ModuleList {
