@@ -2243,7 +2243,21 @@ Item {
       if ("bar" in target) target.bar = firstParty
         ? root : root.pluginBarApiFor(pluginApiId, moduleName, registered)
       if ("moduleName" in target) target.moduleName = moduleName
-      if ("settings" in target) target.settings = moduleSettings
+      if ("settings" in target) {
+        // The stock indicator widget can collapse to zero width, so its own
+        // hover area may be unreachable here. Feed it the island's existing
+        // reveal state without changing its persisted settings or widget set.
+        if (firstParty && registered && region === "center" && moduleName === "omarchy.indicators") {
+          target.settings = Qt.binding(function() {
+            const settings = slot.moduleSettings
+            if (!root.centerSectionRevealHeld || root.centerHoverRevealSuppressed || settings.alwaysShow === true)
+              return settings
+            return Object.assign({}, settings, { alwaysShow: true })
+          })
+        } else {
+          target.settings = moduleSettings
+        }
+      }
     }
 
     Component {
